@@ -114,6 +114,161 @@ boot_plot |>
 
 Based on this, the 95% CI for r^2 is (0.9345, 0.9468) and the 95% CI for the beta ratio is (-277.5453, -125.2952). 
 
+# Problem 3 
+
+## Loading and cleaning the data for regression analysis
+
+```{r}
+birth_data_df = 
+  read_csv(
+    file = "Data/birthweight.csv",
+    na = c(".", "NA", "")) |>
+    janitor::clean_names() |> 
+    rename(
+      Sex = babysex, 
+      Head_Circumference = bhead, 
+      Birth_Length = blength, 
+      Birth_Weight = bwt, 
+      Mother_Weight_at_Birth = delwt, 
+      Fam_Income = fincome, 
+      Father_Race = frace, 
+      Gestational_Age = gaweeks,
+      Malformations = malform, 
+      Mother_Age_at_Menarche = menarche, 
+      Mother_Height = mheight, 
+      Mother_Age_at_Delivery = momage, 
+      Mother_Race = mrace, 
+      Live_Births_Prior = parity, 
+      Previous_Low_BW = pnumlbw, 
+      Previous_SM_Gestational_Age = pnumsga, 
+      Mother_BMI_Prior = ppbmi, 
+      Mother_Weight_Prior = ppwt, 
+      Cigs_Per_Day = smoken, 
+      Mother_Weight_Gain = wtgain) |>
+    mutate(
+    Sex = factor(
+      Sex, 
+      levels = c(1, 2), 
+      labels = c("Male", "Female")),
+    Father_Race = factor(
+      Father_Race, 
+      levels = c(1, 2, 3, 4, 8, 9),
+      labels = c("White", "Black", "Asian", "Puerto_Rican", "Other", "Unknown")),
+    Mother_Race = factor(
+      Mother_Race, 
+      levels = c(1, 2, 3, 4, 8),
+      labels = c("White", "Black", "Asian", "Puerto_Rican", "Other")),
+    Malformations = factor(
+      Malformations, 
+      levels = c(0, 1), 
+      labels = c("Absent", "Present"))
+  )
+
+view(birth_data_df)
+```
+
+## Proposing a regression model for birthweight
+
+```{r}
+regression = 
+  birth_data_df |> 
+  lm(Birth_Weight ~ Sex + Birth_Length + Mother_Age_at_Delivery + Cigs_Per_Day + Mother_Height + Mother_Age_at_Menarche + Malformations, data = _) 
+
+regression |>
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+
+regression2 = 
+  birth_data_df |> 
+  lm(Birth_Weight ~  Birth_Length + Mother_Age_at_Delivery + Cigs_Per_Day + Mother_Height + Mother_Age_at_Menarche , data = _) 
+
+regression2 |>
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+
+```
+
+As far as my modeling process goes, my initial proposed regression model for birth weight contained the 7 variables that I hypothesized to be factors that effect birth weight. These included a mix of variables about the babies themselves (sex, birth length, and malformations present), and then some variables about the mother that I thought would be relevant to the baby's birth weight (age at delivery, how many cigarettes they smoked per day during pregnancy, height, and age at menarche). After running this initial model I was able to see which of those 7 variables were significant, and sex and malformations were not so I removed them in my final regression model. 
+
+## Plot of model residuals against fitted values
+
+```{r}
+birth_data_df |> 
+  modelr::add_predictions(regression2) |> 
+  modelr::add_residuals(regression2) |> 
+  ggplot(aes(x = pred, y = resid)) + 
+  geom_point() + 
+  labs(
+    title = "Model Residuals against Fitted Values",
+    x = "Fitted values (predicted birthweight, grams)",
+    y = "Residuals (g)"
+  )
+```
+
+## The 2 other models 
+
+```{r}
+regression3 = 
+  birth_data_df |> 
+  lm(Birth_Weight ~ Birth_Length + Gestational_Age, data = _) 
+
+regression3 |>
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+
+regression4 = 
+  birth_data_df |> 
+  lm(Birth_Weight ~ Head_Circumference + Birth_Length + Sex + Head_Circumference*Birth_Length +  Head_Circumference*Sex + Birth_Length*Sex +  Head_Circumference*Birth_Length*Sex, data = _) 
+
+regression4 |>
+  broom::tidy() |> 
+  knitr::kable(digits = 3)
+```
+
+## Comparing the models 
+
+```{r}
+set.seed(1)
+
+cv_df = 
+  crossv_mc(birth_data_df, 100) |> 
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  )
+
+rmse_comp = function(model, dataset) {
+  
+  rmse(model, dataset)
+  
+}
+
+cv_df = 
+  cv_df |> 
+  mutate(
+    regression2_mine = map(train, \(df) lm(Birth_Weight ~ Sex + Birth_Length + Previous_Low_BW + Mother_Age_at_Delivery + Cigs_Per_Day + Mother_Height + Mother_Age_at_Menarche + Malformations, data = df)),
+    regression3_maineff = map(train, \(df) lm(Birth_Weight ~ Birth_Length + Gestational_Age, data = df)),
+    regression4_int = map(train, \(df) lm(Birth_Weight ~ Head_Circumference + Birth_Length + Sex + Head_Circumference*Birth_Length +  Head_Circumference*Sex + Birth_Length*Sex +  Head_Circumference*Birth_Length*Sex, data = df))
+  ) |> 
+  mutate(
+    rmse_mine = map2_dbl(regression2_mine, test, rmse_comp),
+    rmse_maineff = map2_dbl(regression3_maineff, test, rmse_comp),
+    rmse_int = map2_dbl(regression4_int, test, rmse_comp)
+  )
+
+cv_df |> 
+  select(starts_with("rmse_")) |> 
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    names_prefix = "rmse_",
+    values_to = "rmse"
+  ) |> 
+  ggplot(aes(x = model, y = rmse)) + 
+  geom_violin()
+```
+
+This shows that the interaction model is the best at predicting birth weights. My model is slightly worse than the main effects model, though not terribly so. 
 
 
 
